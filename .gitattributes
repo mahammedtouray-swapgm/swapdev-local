@@ -1,0 +1,8 @@
+# Files run inside Linux containers must keep LF endings (CRLF breaks sh and entrypoints).
+*.sh    text eol=lf
+*.py    text eol=lf
+*.sql   text eol=lf
+*.conf  text eol=lf
+*.curl  text eol=lf
+*.yml   text eol=lf
+Dockerfile* text eol=lf

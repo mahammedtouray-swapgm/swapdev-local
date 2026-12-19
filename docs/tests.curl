@@ -1,0 +1,127 @@
+# KYC approval — manual test payloads for the local stack (.dev.dfs)
+# Run from Git Bash. Writes go to the SHARED DEV DATABASE (via the SSH tunnel).
+#
+# Start what these need:
+#   docker compose up -d redis sink mailpit dfs-authorization-server dfs-login-management \
+#     dfs-wallet-management dfs-user-management mfs-user-management mfs-wallet-management dfs-core edge
+# (login + wallet management are only needed for step 1, registration.)
+#
+# Everything goes through the edge proxy, the same origin the dashboard uses.
+EDGE=http://localhost:8000
+
+# Pick a fresh phone number per test consumer (868603701 / 868603702 are already used).
+MSISDN=868603703
+
+# ---------------------------------------------------------------------------------------------------------
+# 1. Register a consumer (Level 1). Prints the new entityId — copy it into CUSTOMER below.
+# ---------------------------------------------------------------------------------------------------------
+curl -s -X POST $EDGE/dfs-user-management/v1/user -H 'Content-Type: application/json' -d '{
+  "dfsCommonServiceRequest": { "surroundSystem": 29, "channelId": 22, "entityId": 0, "countryId": "1",
+                               "requestId": "manual-reg-'$MSISDN'", "timestamp": 1765800000000 },
+  "dfsRequestInfo": {
+    "entityType": 85, "entitySubType": 8, "creationMode": 90,
+    "msisdn": '$MSISDN', "firstName": "Kyc", "lastName": "Manual",
+    "email": "kyc.manual.'$MSISDN'@example.com", "lang": 301,
+    "gender": "M", "dob": "1990-01-01", "countryId": "1", "regionCode": 24,
+    "mpin": "1357", "address": "Banjul"
+  }
+}'; echo
+
+CUSTOMER=850000000000   # <- entityId from step 1
+
+# ---------------------------------------------------------------------------------------------------------
+# 2. Submit KYC — pick ONE variant. Each leaves the consumer at kyc_verified = P.
+#    Use a new identityId each time you resubmit.
+# ---------------------------------------------------------------------------------------------------------
+
+# 2a. Admin queue (reviewerRequested = admin): creates a pending review row (shows in KYC history).
+curl -s -X PUT $EDGE/dfs-user-management/v1/user/$CUSTOMER -H 'Content-Type: application/json' -d '{
+  "dfsCommonServiceRequest": { "surroundSystem": 29, "channelId": 22, "entityId": '$CUSTOMER', "countryId": "1",
+                               "requestId": "manual-kyc-admin", "timestamp": 1765800000000 },
+  "dfsOptionalInfo": { "info": [ { "key": "reviewerRequested", "value": "admin" } ] },
+  "dfsRequestInfo": {
+    "entityType": 85, "countryId": "1",
+    "identityType": 51, "identityId": "MANUAL-'$CUSTOMER'-1",
+    "photoSign": "kyc/'$CUSTOMER'/selfie.jpg", "idPhoto": "kyc/'$CUSTOMER'/id-front.jpg",
+    "kycBackPhoto": "kyc/'$CUSTOMER'/id-back.jpg",
+    "nationality": "Gambian", "occupation": "Engineer", "workId": "1",
+    "issuanceDate": "2024-01-01", "expiry": "2030-01-01"
+  }
+}'; echo
+
+# 2b. No reviewer: Pending with NO review row and no history (the state of the 4 stuck dev consumers).
+#     In the dashboard the level is then unknown — the sheet should make you choose one.
+curl -s -X PUT $EDGE/dfs-user-management/v1/user/$CUSTOMER -H 'Content-Type: application/json' -d '{
+  "dfsCommonServiceRequest": { "surroundSystem": 29, "channelId": 22, "entityId": '$CUSTOMER', "countryId": "1",
+                               "requestId": "manual-kyc-noreviewer", "timestamp": 1765800000000 },
+  "dfsRequestInfo": {
+    "entityType": 85, "countryId": "1",
+    "identityType": 51, "identityId": "MANUAL-'$CUSTOMER'-2",
+    "photoSign": "kyc/'$CUSTOMER'/selfie.jpg", "idPhoto": "kyc/'$CUSTOMER'/id-front.jpg",
+    "kycBackPhoto": "kyc/'$CUSTOMER'/id-back.jpg",
+    "nationality": "Gambian", "occupation": "Engineer", "workId": "1",
+    "issuanceDate": "2024-01-01", "expiry": "2030-01-01"
+  }
+}'; echo
+
+# 2c. Through dfs-core, exactly as the consumer app does (needs a consumer token).
+CONSUMER_TOKEN=$(powershell.exe -NoProfile -File ./mint-token.ps1 -EntityId $CUSTOMER -EntityType 85 | tr -d '\r')
+curl -s -X PUT $EDGE/dfs-core/api/v1/kyc -H "Authorization: Bearer $CONSUMER_TOKEN" -H 'Content-Type: application/json' -d '{
+  "mfsCommonServiceRequest": {
+    "mfsSourceInfo": { "channelId": "22", "surroundSystem": "29", "entityId": "'$CUSTOMER'", "countryId": "1" },
+    "mfsTransactionInfo": { "requestId": "manual-kyc-core", "timestamp": 1765800000000 } },
+  "mfsOptionalInfo": { "info": [ { "key": "reviewerRequested", "value": "admin" } ] },
+  "mfsRequestInfo": {
+    "entityId": "'$CUSTOMER'", "countryId": "1",
+    "identityType": "51", "identityId": "MANUAL-'$CUSTOMER'-3",
+    "photoSign": "kyc/'$CUSTOMER'/selfie.jpg", "idPhoto": "kyc/'$CUSTOMER'/id-front.jpg",
+    "kycBackPhoto": "kyc/'$CUSTOMER'/id-back.jpg",
+    "nationality": "Gambian", "occupation": "Engineer", "workId": "1",
+    "issuanceDate": "2024-01-01", "expiry": "2030-01-01"
+  }
+}'; echo
+
+# ---------------------------------------------------------------------------------------------------------
+# 3. Decide. Preferred: in the dashboard (KYC Requests -> search $MSISDN -> Actions -> KYC verification).
+#    Or by curl, with the same body the dashboard sends. Admin token for approver 70000000254:
+# ---------------------------------------------------------------------------------------------------------
+ADMIN_TOKEN=$(powershell.exe -NoProfile -File ./mint-token.ps1 -EntityId 70000000254 -EntityType 70 -PermissionsJson '{"kycReq":"RW"}' | tr -d '\r')
+
+# 3a. What the dashboard reads: list row, kycVerified and kycAction.history (row ids for "id" below).
+curl -s -X POST $EDGE/mfs-user-management/kyc/getKycDetailsPaginated -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"inputType":"MSISDN","inputValue":"'$MSISDN'","limit":"10","offSet":"0"}'; echo
+
+ROW_ID=      # <- pending history row id from 3a; leave empty for variant 2b (no row)
+
+# 3b. Approve. "id" is left out when ROW_ID is empty, like the dashboard.
+curl -s -X POST $EDGE/mfs-user-management/userManagement/update/kyc/status -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+  "entityId": "'$CUSTOMER'", "flag": "Y", "loginId": "Mahammed Touray", "remarks": "Approved",
+  "level": "LEVEL2", '"${ROW_ID:+\"id\": \"$ROW_ID\", }"'"approvedBy": "70000000254"
+}'; echo
+
+# 3c. Reject (then resubmit with step 2 and approve again to test the resubmission flow).
+curl -s -X POST $EDGE/mfs-user-management/userManagement/update/kyc/status -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+  "entityId": "'$CUSTOMER'", "flag": "R", "loginId": "Mahammed Touray", "remarks": "ID photo is blurred",
+  "level": "LEVEL2", '"${ROW_ID:+\"id\": \"$ROW_ID\", }"'"approvedBy": "70000000254"
+}'; echo
+
+# ---------------------------------------------------------------------------------------------------------
+# 4. Check the result.
+# ---------------------------------------------------------------------------------------------------------
+
+# 4a. Consumer view (what dfs-core / the app gets): kycVerified, entitySubType, kycLevel1/2/3.
+curl -s "$EDGE/dfs-user-management/v1/user/query/0/$CUSTOMER?isPayload=1&queryType=ENTITYID" \
+  | python -c "import json,sys; d=json.load(sys.stdin)['data']; d=d[0] if isinstance(d,list) else d; print({k:d.get(k) for k in ['kycVerified','entitySubType','kycLevel1','kycLevel2','kycLevel3','approvedBy']})"
+
+# 4b. Admin view: re-run 3a.
+
+# 4c. Database.
+docker run --rm -e PGPASSWORD="$DB_PASSWORD" postgres:16 psql -h host.docker.internal -p 5434 -U client_user -d swapdevdb \
+  -c "select entity_id, user_sub_type, kyc_verified, approved_by from dfs_usermgmt.t_um_user_info where entity_id=$CUSTOMER;" \
+  -c "select id, requested_kyc_level, status, kyc_action from dfs_usermgmt.t_um_ma_kyc_reviewer_mapping where user_entity_id=$CUSTOMER order by id;"
+
+# 4d. If something stays pending: what reached the backend.
+docker logs dfs-user-management --since 10m 2>&1 | grep 'DFS-USER-KYC'
+docker logs mfs-user-management --since 10m 2>&1 | tail -50

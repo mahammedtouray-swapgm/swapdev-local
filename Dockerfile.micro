@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+# Local dev image for any wallet-micro Spring Boot service.
+# Build context = the service folder.
+# Extra contexts:
+#   common = wallet-micro's dfs-common-request-response
+#   event  = wallet-micro's swap-event-spring-boot-starter
+
+# Builds inside Docker with its own Maven cache, so no host JDK or ~/.m2 is involved.
+
+FROM maven:3.8.8-eclipse-temurin-8 AS build
+WORKDIR /src
+
+# One step per library, each right after its COPY: the progress output shows which step is running,
+# and a change to the service alone reuses the cached library layers.
+# -ntp (no transfer progress) keeps Maven's phase output without the download noise.
+COPY --from=common . ./common
+RUN --mount=type=cache,id=wallet-micro-m2,target=/root/.m2 \
+    mvn -B -ntp -f common/pom.xml install -DskipTests
+
+COPY --from=event . ./event
+RUN --mount=type=cache,id=wallet-micro-m2,target=/root/.m2 \
+    mvn -B -ntp -f event/pom.xml install -DskipTests
+
+COPY . ./svc
+RUN --mount=type=cache,id=wallet-micro-m2,target=/root/.m2 \
+    mvn -B -ntp -f svc/pom.xml package -DskipTests
+
+RUN cp "$(ls svc/target/*.jar | grep -v '\.original$' | head -n 1)" /app.jar
+
+FROM eclipse-temurin:8-jre
+WORKDIR /app
+COPY --from=build /app.jar app.jar
+ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

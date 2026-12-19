@@ -1,0 +1,14 @@
+# Real credentials and server details
+.env
+*.pem
+
+# Database dumps (large, and they hold real dev data)
+postgres/dev-dump/
+*.dump
+*.sql.gz
+
+# Local leftovers
+*.bak
+*.bak-*
+*.log
+__pycache__/
