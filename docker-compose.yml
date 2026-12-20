@@ -391,7 +391,7 @@ services:
     container_name: dfs-edge
     image: nginx:1.27-alpine
     volumes:
-      - ./edge/dashboard.conf:/etc/nginx/nginx.conf:ro
+      - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
       - "8000:8000"
     networks: [backend, public]
