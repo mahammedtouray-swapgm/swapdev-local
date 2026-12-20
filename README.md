@@ -59,4 +59,4 @@ More detail per service is in `endpoints.md` and `docs/`.
 
 ## Remote config (optional)
 
-`dfs-config-server` runs only with the `remote-config` profile. `bash run.docker.sh --auth` fills its GitHub credentials from `gh` without printing them.
+`dfs-config-server` runs only with the `remote-config` profile. `bash docker.run.service.sh --auth` fills its GitHub credentials from `gh` without printing them.
