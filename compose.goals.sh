@@ -24,10 +24,10 @@ goal_services() {
         base)      echo "$BASE" ;;
         auth)      echo "$AUTH" ;;
         login)     echo "$AUTH dfs-wallet-management dfs-core edge" ;;
-        dashboard) echo "$AUTH dfs-wallet-management mfs-user-management mfs-wallet-management edge" ;;
-        wallet)    echo "$AUTH dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer dfs-core edge" ;;
-        kyc)       echo "$AUTH dfs-wallet-management dfs-kyc-management farex dfs-core edge" ;;
-        aoi)       echo "$AUTH dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer incentive-management-system mfs-user-management mfs-wallet-management edge" ;;
+        dashboard) echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management mfs-user-management mfs-wallet-management edge" ;;
+        wallet)    echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer dfs-core edge" ;;
+        kyc)       echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management dfs-kyc-management farex dfs-core edge" ;;
+        aoi)       echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer incentive-management-system mfs-user-management mfs-wallet-management edge" ;;
         tunnel)    echo "db-tunnel" ;;
         all)       docker compose config --services ;;
         *)         return 1 ;;
