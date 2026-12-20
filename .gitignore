@@ -12,3 +12,6 @@ postgres/dev-dump/
 *.bak-*
 *.log
 __pycache__/
+
+# compose.goals.sh run lock
+.compose.goals.lock/
