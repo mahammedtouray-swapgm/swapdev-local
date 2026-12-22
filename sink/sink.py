@@ -14,9 +14,16 @@ OK = json.dumps({"status": "success", "statusCode": 200, "message": "local sink"
 class Handler(BaseHTTPRequestHandler):
     def _handle(self):
         size = int(self.headers.get("Content-Length", 0) or 0)
+        body = b""
         if size:
-            self.rfile.read(size)
+            body = self.rfile.read(size)
         print(f"{self.command} {self.path} ({size} bytes)", flush=True)
+        if size:
+            try:
+                content = body.decode(errors="replace")
+            except Exception:
+                content = str(body)
+            print(f"Body: {content}", flush=True)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(OK)))
