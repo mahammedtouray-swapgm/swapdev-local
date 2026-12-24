@@ -17,17 +17,19 @@ set -eu
 cd "$(dirname -- "$0")"
 
 BASE="postgres redis sink mailpit"
-AUTH="$BASE dfs-authorization-server dfs-login-management dfs-user-management dfs-otp-management"
+AUTH="$BASE dfs-authorization-server dfs-user-management dfs-otp-management"
+# Dashboard sign-in: dfs-core checks the password with dfs-login-management, then gets a token.
+SIGNIN="dfs-authorization-server dfs-login-management dfs-core"
 
 goal_services() {
     case "$1" in
         base)      echo "$BASE" ;;
         auth)      echo "$AUTH" ;;
-        login)     echo "$AUTH dfs-wallet-management dfs-core edge" ;;
-        dashboard) echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management mfs-user-management mfs-wallet-management edge" ;;
+        login)     echo "$AUTH dfs-login-management dfs-wallet-management dfs-core edge" ;;
+        dashboard) echo "$BASE $SIGNIN dfs-user-management dfs-wallet-management mfs-user-management mfs-wallet-management edge" ;;
         wallet)    echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer dfs-core edge" ;;
         kyc)       echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management dfs-kyc-management farex dfs-core edge" ;;
-        aoi)       echo "$BASE dfs-authorization-server dfs-user-management dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer incentive-management-system mfs-user-management mfs-wallet-management edge" ;;
+        aoi)       echo "$BASE $SIGNIN dfs-user-management dfs-wallet-management dfs-service-management dfs-limit-capping dfs-balance-transfer incentive-management-system mfs-user-management mfs-wallet-management edge" ;;
         tunnel)    echo "db-tunnel" ;;
         all)       docker compose config --services ;;
         *)         return 1 ;;

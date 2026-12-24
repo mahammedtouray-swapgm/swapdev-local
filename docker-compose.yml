@@ -8,6 +8,11 @@ name: afropay-local
 
 x-java-common: &java-common
   restart: "no"
+  # Memory cap per Java service. Without it each JVM may take a quarter of Docker's VM (about 2 GB),
+  # and a dozen services starting together exhaust the VM and freeze the PC. With the cap the JVM
+  # sizes its heap to the container (about 256 MB). Raise it for one service if it is OOM-killed
+  # (docker inspect <container> --format '{{.State.OOMKilled}}').
+  mem_limit: 1g
   # networks: [backendc]
   networks: [backend, public]
 
@@ -154,8 +159,8 @@ services:
         {
           "db.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
           "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
-          "db.username_n": "client_user",
-          "db.password_n": "${DB_PASSWORD}",
+          "db.username": "client_user",
+          "db.password": "${DB_PASSWORD}",
           "db.schema": "dfs_oauth",
           "redis.host": "redis",
           "redis.port": 6379,
@@ -193,7 +198,9 @@ services:
           "spring.zipkin.enabled": false,
           "eureka.client.enabled": false,
           "base.ip": "http://sink:8080",
-          "sms.api.token": "local-disabled"
+          "sms.api.token": "local-disabled",
+          "db.username": "client_user",
+          "db.password": "${DB_PASSWORD}"
         }
     healthcheck:
       test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8084/dfs-otp-management/actuator/health || exit 1"]
@@ -492,13 +499,7 @@ services:
       start_period: 30s
       retries: 5
 
-  # Admin dashboard backend (wallet management): getWallet for the customer / KYC detail pages.
-  # Built inside Docker with JDK 8 (its Lombok does not compile on the host's JDK 11). Dockerfile.micro
-  # installs the two extra contexts first: resource-server is the one this service needs; `event` is
-  # required by the Dockerfile, so it points at the harmless common request/response library.
-  # IMS, including the Agent Onboarding Incentive module (com.swap.ims.agentincentive). Java 21, so it
-  # uses IMS's own Dockerfile, which packages a JAR built on the host:
-  #   mvn -f ../afropay-wallet-micro/incentive-management-system/pom.xml package -DskipTests   (JDK 21)
+
   incentive-management-system:
     <<: *java-common
     container_name: dfs-incentive-management
@@ -529,7 +530,7 @@ services:
           "wallet-cms.api.url": "http://sink:8080",
           "agent.incentive.enabled": true,
           "agent.incentive.payout.enabled": true,
-          "agent.incentive.payout.auto-pay-within-cap": false,
+          "agent.incentive.payout.auto-pay-within-cap": true,
           "agent.incentive.payout.pool-entity-id": "70000009001",
           "agent.incentive.payout.pool-wallet-id": "1000999001",
           "agent.incentive.payout.pool-user-type": "70",
