@@ -1,6 +1,6 @@
 # Local integration stack: wallet-core (dfs-core) + the wallet-micro services KYC needs.
 #
-#   cd .dev.dfs
+#   cd swapdev-local
 #   docker compose up -d --build
 #   ./mint-token.ps1 -EntityId 85000000001 -EntityType 85    # token for a test user
 
@@ -13,13 +13,14 @@ x-java-common: &java-common
   # sizes its heap to the container (about 256 MB). Raise it for one service if it is OOM-killed
   # (docker inspect <container> --format '{{.State.OOMKilled}}').
   mem_limit: 1g
-  # networks: [backendc]
-  networks: [backend, public]
+  # Private: only the internal network, so no route to the internet and no port on the Mac. The app
+  # and your tools reach services through edge (http://localhost:8000/<service>/...).
+  networks: [backend]
 
 services:
   # ---------- infrastructure ----------
   # Local copy of the dev database (restored from a pg_dump taken through db-tunnel).
-  # Services connect to host.docker.internal:5434, so they use this copy, not the real dev DB.
+  # Services connect to postgres:5432, so they use this copy, not the real dev DB.
   postgres:
     image: postgres:16
     container_name: dfs-local-db
@@ -27,9 +28,9 @@ services:
       POSTGRES_DB: swapdevdb
       POSTGRES_USER: client_user
       SWAP_DB_PASSWORD: ${SWAP_DB_PASSWORD:-swap}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .dev.dfs/.env (see .env.example)}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in swapdev-local/.env (see .env.example)}
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"   # for psql and postgres/refresh-dev-dump.sh on this Mac only
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
@@ -42,36 +43,36 @@ services:
       retries: 5
     networks: [backend, public]
 
-  db-tunnel:
-    image: alpine:latest
-    container_name: dfs-dev-db-tunnel
-    restart: on-failure:3
-    volumes:
-      - ${DEV_SSH_KEY:-../swap-dev-server.pem}:/mnt/swap-dev-server.pem:ro
-    ports:
-      - "5433:5434"   # real dev DB on localhost:5433 (5434 is the local copy in postgres)
-    command:
-      - /bin/sh
-      - -c
-      - |
-        apk add --no-cache openssh-client
-        cp /mnt/swap-dev-server.pem /tmp/swap-dev-server.pem
-        chmod 600 /tmp/swap-dev-server.pem
-        exec ssh -N \
-          -i /tmp/swap-dev-server.pem \
-          -L 0.0.0.0:5434:127.0.0.1:5434 \
-          -o StrictHostKeyChecking=no \
-          -o ExitOnForwardFailure=yes \
-          -o ServerAliveInterval=60 \
-          -o ServerAliveCountMax=3 \
-          ${DEV_SSH_USER:-ubuntu}@${DEV_SSH_HOST:?set DEV_SSH_HOST in .dev.dfs/.env}
+  # DEPRECATED: the check ./aws.server.md
+  # db-tunnel:
+  #   image: alpine:latest
+  #   container_name: dfs-dev-db-tunnel
+  #   restart: on-failure:3
+  #   volumes:
+  #     - ${DEV_SSH_KEY:-../swap-dev-server.pem}:/mnt/swap-dev-server.pem:ro
+  #   ports:
+  #     - "5433:5434"   # real dev DB on localhost:5433 (5434 is the local copy in postgres)
+  #   command:
+  #     - /bin/sh
+  #     - -c
+  #     - |
+  #       apk add --no-cache openssh-client
+  #       cp /mnt/swap-dev-server.pem /tmp/swap-dev-server.pem
+  #       chmod 600 /tmp/swap-dev-server.pem
+  #       exec ssh -N \
+  #         -i /tmp/swap-dev-server.pem \
+  #         -L 0.0.0.0:5434:127.0.0.1:5434 \
+  #         -o StrictHostKeyChecking=no \
+  #         -o ExitOnForwardFailure=yes \
+  #         -o ServerAliveInterval=60 \
+  #         -o ServerAliveCountMax=3 \
+  #         ${DEV_SSH_USER:-ubuntu}@${DEV_SSH_HOST:?set DEV_SSH_HOST in swapdev-local/.env}
 
   redis:
     container_name: dfs-redis
     image: redis:7-alpine
     command: ["redis-server", "--requirepass", "localdev"]
-    ports: ["6380:6379"]
-    networks: [backend, public]
+    networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=localdev redis-cli ping | grep -q PONG"]
       interval: 120s
@@ -82,8 +83,7 @@ services:
   mailpit:                           # catches outgoing email;
     container_name: dfs-mailpit
     image: axllent/mailpit:v1.21
-    ports: ["8025:8025"]
-    networks: [backend, public]
+    networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "/mailpit readyz"]
       interval: 120s
@@ -98,7 +98,7 @@ services:
     image: python:3.12-alpine
     command: ["python", "-u", "/app/sink.py"]
     volumes: ["./sink/sink.py:/app/sink.py:ro"]
-    networks: [backend, public]
+    networks: [backend]
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8080), 2); s.close()"]
       interval: 120s
@@ -113,8 +113,6 @@ services:
     image: python:3.12-alpine
     command: ["python", "-u", "/app/farex.py"]
     volumes: ["./farex/farex.py:/app/farex.py:ro"]
-    ports:
-      - "8090:8080"
     networks: [backend]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
@@ -126,11 +124,10 @@ services:
   # ---------- services ----------
   dfs-config-server:
     profiles: ["remote-config"]
+    networks: [backend, public]   # reads its settings from GitHub
     container_name: dfs-config-server
     build:
       context: ../afropay-wallet-micro/dfs-config-server
-    ports:
-      - "9081:9081"
     environment:
       GIT_USERNAME: ${CONFIG_GIT_USERNAME:-}
       GIT_PASSWORD: ${CONFIG_GIT_PASSWORD:-}
@@ -146,19 +143,17 @@ services:
     container_name: dfs-authorization-server
     build:
       context: ../afropay-wallet-micro/dfs-authorization-server
-      # dockerfile: ../../.dev.dfs/Dockerfile.micro
+      # dockerfile: ../../swapdev-local/Dockerfile.micro
       additional_contexts: { common: ../afropay-wallet-micro/dfs-common-request-response, event: ../afropay-wallet-micro/swap-event-spring-boot-starter }
 #    depends_on:
 #      redis: { condition: service_healthy }
-    ports:
-      - "8082:8082"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.url": "jdbc:postgresql://postgres:5432/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "db.username": "client_user",
           "db.password": "${DB_PASSWORD}",
           "db.schema": "dfs_oauth",
@@ -187,14 +182,12 @@ services:
       additional_contexts: { common: ../afropay-wallet-micro/dfs-common-request-response, event: ../afropay-wallet-micro/swap-event-spring-boot-starter }
     depends_on:
       sink: { condition: service_healthy }
-    ports:
-      - "8084:8084"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "spring.zipkin.enabled": false,
           "eureka.client.enabled": false,
           "base.ip": "http://sink:8080",
@@ -216,15 +209,13 @@ services:
       context: ../afropay-wallet-micro/dfs-login-management
 #    depends_on:
 #      redis: { condition: service_healthy }
-    ports:
-      - "8085:8085"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SERVER_PORT: "8085"
       SPRING_APPLICATION_JSON: >-
         {
-        "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+        "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
         "db.username": "client_user",
         "db.password": "${DB_PASSWORD}",
         "spring.zipkin.enabled": false,
@@ -244,14 +235,12 @@ services:
       context: ../afropay-wallet-micro/dfs-wallet-management
 #    depends_on:
 #      redis: { condition: service_healthy }
-    ports:
-      - "8087:8087"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "db.username": "client_user",
           "db.password": "${DB_PASSWORD}",
           "db.hibernate.hbm2ddl.auto": "update",
@@ -281,8 +270,6 @@ services:
       context: ../afropay-wallet-micro/dfs-balance-transfer
     # The repo's docker-entrypoint.sh has Windows (CRLF) line endings on this machine; same command.
     entrypoint: ["sh", "-c", "exec java $$JAVA_OPTS -jar app.jar"]
-    ports:
-      - "9096:9096"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
@@ -290,7 +277,7 @@ services:
       SERVER_PORT: "9096"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "db.username": "client_user",
           "db.password": "${DB_PASSWORD}",
           "db.hibernate.show_sql": false,
@@ -318,14 +305,12 @@ services:
     # The repo's docker-entrypoint.sh has Windows (CRLF) line endings on this machine and will not
     # run; this is the same command it runs.
     entrypoint: ["sh", "-c", "exec java $$JAVA_OPTS -jar app.jar --server.servlet.context-path=/dfs-limitCapping-management"]
-    ports:
-      - "9097:9097"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SPRING_APPLICATION_JSON: >-
         {
-          "spring.datasource.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "spring.datasource.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "spring.datasource.username": "client_user",
           "spring.datasource.password": "${DB_PASSWORD}",
           "spring.jpa.properties.hibernate.show_sql": false,
@@ -343,11 +328,9 @@ services:
     <<: *java-common
     container_name: dfs-user-management
     # command: ["--db.jdbc.url=jdbc:postgresql://postgres:5432/swapdevdb"]
-    ports:
-      - 8086:8086
     build:
       context: ../afropay-wallet-micro/dfs-user-management
-      # dockerfile: ../../.dev.dfs/Dockerfile.micro
+      # dockerfile: ../../swapdev-local/Dockerfile.micro
       additional_contexts: { common: ../afropay-wallet-micro/dfs-common-request-response, event: ../afropay-wallet-micro/swap-event-spring-boot-starter }
 #    depends_on:
 #      redis: {condition: service_healthy}
@@ -358,7 +341,7 @@ services:
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "spring.zipkin.enabled": false,
           "eureka.client.enabled": false,
           "db.username": "client_user",
@@ -393,15 +376,24 @@ services:
       start_period: 15s
       retries: 5
 
-  # Single origin for the admin dashboard on http://localhost:8000 (see edge/dashboard.conf).
+  # The only way in from the Mac, the phone simulator and ngrok: http://localhost:8000/<service>/...
+  # (admin dashboard, consumer app, Crossmint webhooks). See edge/nginx.conf.
   edge:
     container_name: dfs-edge
     image: nginx:1.27-alpine
     volumes:
       - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./edge/api2.conf.template:/etc/nginx/templates/api2.conf.template:ro
+    environment:
+      # Borrow api2 (wallet-cms) from the dev server, e.g. https://<dev host>. Empty: api2 answers 503.
+      API2_UPSTREAM: "${API2_UPSTREAM:-}"
     ports:
-      - "8000:8000"
-    networks: [backend, public]
+      - "8000:8000"                 # the app, the admin dashboard and your tools
+      - "127.0.0.1:8001:8001"       # Crossmint webhooks only, for ngrok
+    networks:
+      backend:
+        aliases: [wallet-cms]       # dfs-core's http://wallet-cms:8090 goes to the borrowed api2
+      public: {}
 
   dfs-kyc-management:
     <<: *java-common
@@ -412,15 +404,13 @@ services:
     depends_on:
       #      db-tunnel: { condition: service_healthy }
       farex: { condition: service_healthy }
-    ports:
-      - "8089:8089"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SERVER_PORT: "8089"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "db.hibernate.show_sql": false,
           "spring.zipkin.enabled": false,
           "eureka.client.enabled": false,
@@ -443,14 +433,12 @@ services:
     depends_on:
 #      db-tunnel: { condition: service_healthy }
       dfs-user-management: { condition: service_healthy }
-    ports:
-      - "8088:8088"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
       SPRING_APPLICATION_JSON: >-
         {
-          "db.jdbc.url": "jdbc:postgresql://host.docker.internal:5434/swapdevdb",
+          "db.jdbc.url": "jdbc:postgresql://postgres:5432/swapdevdb",
           "db.username": "client_user",
           "db.password": "${DB_PASSWORD}",
           "db.hibernate.hbm2ddl.auto": "update",
@@ -468,11 +456,9 @@ services:
   dfs-core:
     <<: *java-common
     container_name: dfs-core
-    ports:
-      - 8800:8800
     build:
       context: ../afropay-wallet-core
-      dockerfile: ../.dev.dfs/Dockerfile.wallet.core
+      dockerfile: ../swapdev-local/Dockerfile.wallet.core
       additional_contexts: { common: ../afropay-wallet-micro/dfs-common-request-response }
 #    depends_on:
 #      redis: { condition: service_healthy }
@@ -508,8 +494,6 @@ services:
     networks: [backend]
     build:
       context: ../afropay-wallet-micro/incentive-management-system
-    ports:
-      - "8099:8099"
     # IMS's application-local.properties points balance transfer, wallet, user management and CMS at the
     # REAL dev server. These overrides keep every call inside the local stack.
     environment:
@@ -613,8 +597,6 @@ services:
     build:
       context: ../afropay-admin-backend/mfs-user-management
       dockerfile: ../.dfs.dev/Dockerfile.micro
-    ports:
-      - "9085:9085"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"
@@ -645,10 +627,8 @@ services:
     container_name: mfs-wallet-management
     build:
       context: ../afropay-admin-backend/mfs-wallet-management
-      dockerfile: ../../.dev.dfs/Dockerfile.micro
+      dockerfile: ../../swapdev-local/Dockerfile.micro
       additional_contexts: { common: ../afropay-wallet-core/resource-server, event: ../afropay-wallet-micro/dfs-common-request-response }
-    ports:
-      - "9086:9086"
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_CLOUD_CONFIG_ENABLED: "false"

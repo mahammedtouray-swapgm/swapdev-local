@@ -1,0 +1,3 @@
+# Filled by the nginx image from the API2_UPSTREAM environment variable when edge starts.
+# Empty: api2 paths answer 503. Example: API2_UPSTREAM=https://<dev host>
+map "" $api2_upstream { default "${API2_UPSTREAM}"; }
