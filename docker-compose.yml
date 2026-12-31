@@ -544,6 +544,66 @@ services:
       start_period: 40s
       retries: 5
 
+  # Card funding (quotes, rates, limits). Own schema dfs_funding_mgmnt, created by its Flyway migrations
+  # on start-up, so restart it after a database restore (postgres/refresh-dev-dump.sh does).
+  # Needs: postgres; dfs-authorization-server (login check); dfs-user-management (profile).
+  # The dfs-funding-management OAuth client comes from postgres/after-restore/50-dfs-funding-management-oauth-client.sql.
+  # Calls Crossmint STAGING and Base Sepolia only (test keys, test USDC), so it is also on public for
+  # outbound calls; it has no port of its own. The app reaches it through edge on 8000; Crossmint's
+  # webhooks through edge's webhook-only port: ngrok http 8001, then register
+  # <ngrok URL>/dfs-funding-management/webhooks/crossmint.
+  # Needs: postgres, dfs-authorization-server, dfs-user-management, dfs-login-management (PIN).
+  dfs-funding-management:
+    <<: *java-common
+    container_name: dfs-funding-management
+    networks: [backend, public]
+    build:
+      context: ../afropay-wallet-micro/dfs-funding-management
+      dockerfile: ../../swapdev-local/Dockerfile.java21
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      SPRING_CLOUD_CONFIG_ENABLED: "false"
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/swapdevdb"
+      SPRING_DATASOURCE_USERNAME: client_user
+      SPRING_DATASOURCE_PASSWORD: "${DB_PASSWORD}"
+      FUNDING_AUTH_CHECK_TOKEN_URL: "http://dfs-authorization-server:8082/dfs-authorization-server/oauth/check_token"
+      FUNDING_AUTH_CLIENT_ID: dfs-funding-management
+      FUNDING_AUTH_CLIENT_SECRET: fundingManagementLocalSecret   # local-only client, see after-restore
+      # Tokens from mint-token are issued to apiClient; the real consumer app client goes here too.
+      FUNDING_AUTH_ALLOWED_CLIENT_IDS: "${FUNDING_AUTH_ALLOWED_CLIENT_IDS:-apiClient}"
+      FUNDING_USER_DIRECTORY_BASE_URL: "http://dfs-user-management:8086"
+      # Crossmint staging, from .env (never committed). Without the key no order can be made.
+      CROSSMINT_BASE_URL: "https://staging.crossmint.com/api"
+      CROSSMINT_PROJECT_ID: "${CROSSMINT_PROJECT_ID:-}"
+      CROSSMINT_SERVER_API_KEY: "${CROSSMINT_SERVER_API_KEY:-}"
+      CROSSMINT_WEBHOOK_SECRET: "${CROSSMINT_WEBHOOK_SECRET:-}"
+      # Local only: a throwaway key signs customer tokens; it changes on every restart.
+      CROSSMINT_JWT_GENERATE_DEV_KEY: "true"
+      # Crossmint staging takes at most $10 of USDC per order, so local limits stay under it.
+      FUNDING_DEFAULTS_MINIMUMUSD: "1.00"
+      FUNDING_DEFAULTS_MAXIMUMPAYMENTUSD: "10.00"
+      FUNDING_DEFAULTS_DAILYLIMITUSD: "50.00"
+      # Build step 5: Swap's treasury wallet on Base Sepolia (a test wallet you control). Empty: the
+      # PIN confirm answers TREASURY_NOT_CONFIGURED.
+      TREASURY_ADDRESS: "${TREASURY_ADDRESS:-}"
+      BASE_RPC_URL: "${BASE_RPC_URL:-https://sepolia.base.org}"
+      FUNDING_PIN_BASE_URL: "http://dfs-login-management:8085"
+      # Step 6: credits straight through dfs-balance-transfer, from the local card funding pool
+      # (postgres/after-restore/70-card-funding-pool.sql), with dfs-service-management, dfs-balance-transfer
+      # and dfs-limit-capping.
+      FUNDING_CREDITS_ENABLED: "true"
+      FUNDING_CREDIT_SERVICE_ID: "9001"
+      FUNDING_CREDIT_FROM_ENTITY_ID: "86009090001"
+      FUNDING_CREDIT_FROM_WALLET_ID: "124000000001"
+      FUNDING_CREDIT_FROM_WALLET_TYPE: "124"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8102/dfs-funding-management/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 3s
+      start_period: 40s
+      retries: 5
+
 
   # Admin dashboard backend (user management). Admin KYC approvals go through here to
   # dfs-user-management
