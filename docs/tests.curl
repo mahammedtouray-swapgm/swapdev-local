@@ -1,4 +1,4 @@
-# KYC approval — manual test payloads for the local stack (.dev.dfs)
+# KYC approval — manual test payloads for the local stack (swapdev-local)
 # Run from Git Bash. Writes go to the SHARED DEV DATABASE (via the SSH tunnel).
 #
 # Start what these need:

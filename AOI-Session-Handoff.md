@@ -123,7 +123,7 @@ As of 24 Dec, everything is merged into `development` on the remote. Work from `
 - [ ] Remove the stale worktree record (the folder is already gone): `git -C admin-dashboard worktree prune`.
 - [ ] Local test data: payout #6 (D25, PENDING_REVIEW) in the local DB.
 - [ ] Local IMS: rebuild the jar and image so V34 and the new `/payouts` fields are used.
-- [ ] The `.dev.dfs` folder changes are uncommitted. The user wants it under version control once it's cleaned up.
+- [ ] The `swapdev-local` folder changes are uncommitted. The user wants it under version control once it's cleaned up.
 
 ## 5. Ground rules (keep applying)
 
